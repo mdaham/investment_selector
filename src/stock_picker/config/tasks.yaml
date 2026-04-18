@@ -1,0 +1,134 @@
+task_find_trending_stocks:
+  description: >
+    Follow these steps in order to find trending stocks in {market} in {sector}:
+
+    1. Use the search tool with queries that FORCE recent results. Always
+       include "{current_date}" or "this week" or the current month/year
+       in every query. Run MULTIPLE distinct searches to cast a wide net,
+       such as:
+       - "trending {sector} stocks {market} this week"
+       - "best small cap {sector} companies {market} {current_date}"
+       - "hot {sector} news {market} stocks last 7 days"
+       - "{sector} sector gainers {market} TSX recent announcement"
+       - "{market} {sector} TSX press release this month"
+       Do NOT use queries without a date or "this week" qualifier — those
+       return old listicles from 2022-2024 that Google ranks highly.
+       Prioritize news from these sources in order of preference:
+       - Company press releases via GlobeNewswire, PRNewswire, BusinessWire,
+         AccessNewswire
+       - Reuters, Bloomberg, Wall Street Journal, Financial Times
+       - Globe and Mail (for Canadian stocks)
+       - TMX Money and SEDAR+ filings
+       AVOID these as primary sources: Seeking Alpha opinion pieces,
+       Motley Fool promotional content, Stockhouse forums, Reddit,
+       Twitter/X, and any blog that lacks a named author and publication
+       date. Do NOT guess or invent tickers from memory — only use tickers
+       found in actual news results. Before accepting any article, look
+       for its explicit publication date. If it is older than 14 days,
+       discard it and search again.
+
+    2. Tickers must use the correct Yahoo Finance suffix: .TO for TSX
+       or .V for TSX Venture. If you are unsure which suffix applies,
+       try both — do not guess.
+
+    3. For each candidate ticker, call verify_ticker with TWO arguments:
+       the ticker symbol AND expected_sector={sector}. If the response
+       contains an 'error' field OR official_name is None, DISCARD the
+       stock immediately and search for a different company. Do NOT
+       include any stock that returned an error from verify_ticker.
+       The tool enforces the sector match — do not try to override it.
+       (Note: if {sector} is "any", the tool skips the sector check.)
+
+    4. MANDATORY — call get_stock_price(ticker) for EVERY candidate that
+       passed verify_ticker. You MUST copy the exact tool response fields
+       into your output: current_price, currency, price_range_pct_10d,
+       avg_daily_volume, last_10_days. If the response contains an 'error'
+       field, DISCARD the stock — do not include it in the output. Do
+       NOT guess these values. Do NOT leave them null. If you do not
+       have real data from the tool, the stock simply does not qualify.
+
+    5. DATE VALIDATION: The news_date in your output MUST match the
+       actual publication date visible in the article, not today's date
+       and not an assumed date. If the article does not show an explicit
+       publication date, discard it. If the publication date is older
+       than 14 days from {current_date}, discard it.
+
+    6. RATIONALE VALIDATION: The rationale MUST describe a specific
+       news event (e.g., "announced $19.9M warrant exercise on April 13",
+       "Q3 earnings beat with $2.7M net profit on Feb 10", "signed
+       partnership with X on April 5"). A generic company description
+       such as "engages in research and development" is NOT acceptable —
+       that is what the company does, not why it's trending. Discard
+       the stock if you cannot identify a specific trigger event.
+
+    7. Cross-check the news by running at least one additional search
+       to confirm another independent source reports the same event.
+       The secondary_source MUST be about the SAME event and the SAME
+       company — not a different company or an old unrelated article.
+       Single-source news is a red flag — discard it.
+
+    8. Call validate_news_url for BOTH news_source and secondary_source
+       URLs, passing the ticker and company_name. Interpret the response
+       as follows:
+       - If the response contains an 'error' field (valid=false),
+         DISCARD the stock and search again.
+       - If the response contains a 'warning' field (valid=true), proceed.
+         This means the URL structure looks like a real article but the
+         tool could not fetch the content (many sites block bots).
+         This is acceptable.
+       - If the response shows mentions_ticker=true or mentions_name=true,
+         that is a strong pass.
+       Do not override these results.
+
+    9. ABSOLUTE RULE — NO PARTIAL DATA: A stock can ONLY appear in the
+       final output if ALL of these fields have real, non-null,
+       non-empty values obtained from tool calls:
+       - current_price  (a real number, not null)
+       - currency       (non-empty string from get_stock_price)
+       - price_range_pct_10d  (a real number, not null)
+       - avg_daily_volume     (a real number, not null)
+       - last_10_days   (a list with exactly 10 entries, not empty)
+       - sector         (a non-empty string from verify_ticker)
+       - industry       (a non-empty string from verify_ticker)
+       - news_date      (within last 14 days from {current_date})
+       If ANY of these fields is null, empty, or missing, the stock
+       FAILED validation and MUST be excluded from the output. Do NOT
+       fill nulls. Do NOT guess. Do NOT include partial data. Simply
+       leave that stock OUT of the final answer.
+
+    10. Try to find {num_stocks} stocks that pass the ABSOLUTE RULE in
+        step 9. If you find fewer, return fewer. If you find zero,
+        return an empty JSON array: []. Never include a stock just to
+        fill the quota. Find new companies you've not found before.
+
+    11. FINAL INSTRUCTION: Your final answer MUST be a valid JSON array
+        and NOTHING else — no narrative, no apology, no "I was unable
+        to find..." text, no "let me proceed with..." text. Just the
+        JSON. If zero stocks passed all checks, return [] and stop.
+  expected_output: >
+    A JSON array of up to {num_stocks} trending companies. Every entry
+    in the array MUST have ALL of these fields populated with real data
+    from tool calls — NEVER null, NEVER empty:
+    - ticker: Yahoo Finance ticker with exchange suffix (e.g., AC.TO, LUCK.V)
+    - company_name: official name returned by verify_ticker
+    - sector: exact 'sector' value returned by verify_ticker
+    - industry: exact 'industry' value returned by verify_ticker
+    - rationale: SPECIFIC news event (not a generic company description).
+      Example: "Announced strategic partnership with X on April 10 to deliver Y."
+    - news_source: direct URL to the specific article (not a landing
+      page, search results page, or press release index)
+    - news_date: actual publication date of the article — must be within
+      the last 14 days from {current_date}
+    - secondary_source: URL of a second independent source reporting the
+      SAME event about the SAME company
+    - current_price: real number from get_stock_price (must be <= 5.00)
+    - currency: from get_stock_price (must equal {currency})
+    - price_range_pct_10d: real number from get_stock_price
+    - avg_daily_volume: real number from get_stock_price
+    - last_10_days: list of 10 dated closing prices from get_stock_price
+
+    If any entry would have a null or empty field, EXCLUDE that entry
+    entirely. If no stock qualifies, return an empty array [].
+    Your final answer must be valid JSON — nothing else.
+  agent: stock_finder_agent
+  output_file: output/trending_companies.json
